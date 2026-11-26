@@ -1,0 +1,1305 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>1313 Go — Заказ такси в Гиждуване | 1313 Taxi</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin=""/>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --yandex-yellow: #FCE000;
+            --yandex-yellow-hover: #F5D600;
+            --yandex-dark: #21201F;
+            --yandex-bg-gray: #F5F4F2;
+            --yandex-border: #E7E5E1;
+        }
+
+        * {
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100vw;
+            height: 100vh;
+            height: 100dvh;
+            overflow: hidden;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            color: var(--yandex-dark);
+            background-color: #E5E7EB;
+        }
+
+        /* Full-Screen Real Map */
+        #map {
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+            height: 100dvh;
+            z-index: 1;
+        }
+
+        /* Clean Yandex Map Aesthetic Tuning */
+        .leaflet-control-attribution {
+            font-size: 10px !important;
+            background: rgba(255, 255, 255, 0.78) !important;
+            backdrop-filter: blur(4px);
+            border-top-left-radius: 8px;
+        }
+        .leaflet-control-zoom {
+            display: none !important;
+        }
+
+        /* Center Map Crosshair Pin ("Уточните место подачи") */
+        #centerCrosshair {
+            position: fixed;
+            left: 50%;
+            top: 50%;
+            transform: translate(-50%, -100%);
+            z-index: 15;
+            pointer-events: none;
+            transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        #centerCrosshair.dragging {
+            transform: translate(-50%, -118%) scale(1.06);
+        }
+
+        /* Shadows matching taxi.yandex.uz */
+        .yandex-card-shadow {
+            box-shadow: 0 12px 36px rgba(0, 0, 0, 0.12), 0 2px 8px rgba(0, 0, 0, 0.05);
+        }
+        .yandex-pill-shadow {
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.10);
+        }
+
+        /* Hide scrollbars */
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+        /* Custom Animated Pulse for Searching Radar */
+        @keyframes radarWave {
+            0% { transform: scale(0.5); opacity: 0.85; }
+            100% { transform: scale(2.6); opacity: 0; }
+        }
+        .radar-pulse-circle {
+            width: 64px;
+            height: 64px;
+            border-radius: 50%;
+            background: rgba(252, 224, 0, 0.45);
+            border: 2px solid #21201F;
+            animation: radarWave 1.8s ease-out infinite;
+        }
+
+        /* Custom Leaflet Markers */
+        .poi-marker-badge {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            background: rgba(255, 255, 255, 0.95);
+            border: 1.5px solid #21201F;
+            border-radius: 999px;
+            padding: 3px 8px;
+            font-size: 11px;
+            font-weight: 700;
+            color: #21201F;
+            white-space: nowrap;
+            box-shadow: 0 3px 10px rgba(0,0,0,0.16);
+            transition: transform 0.15s ease, background 0.15s ease;
+        }
+        .poi-marker-badge:hover {
+            transform: scale(1.08);
+            background: #FCE000;
+            z-index: 999 !important;
+        }
+
+        .pin-a-marker {
+            width: 34px;
+            height: 34px;
+            border-radius: 50%;
+            background: #FCE000;
+            border: 4px solid #21201F;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.28);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 900;
+            font-size: 13px;
+            color: #21201F;
+        }
+        .pin-b-marker {
+            width: 34px;
+            height: 34px;
+            border-radius: 50%;
+            background: #21201F;
+            border: 4px solid #FCE000;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.28);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 900;
+            font-size: 13px;
+            color: #FCE000;
+        }
+
+        @keyframes panelFadeIn {
+            from { opacity: 0; transform: translateY(14px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .animate-panel {
+            animation: panelFadeIn 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- ==================== 1. FULL-SCREEN REAL INTERACTIVE MAP OF G'IJDUVON ==================== -->
+    <div id="map"></div>
+
+    <!-- Center Crosshair Pin ("Уточните место подачи") -->
+    <div id="centerCrosshair" class="flex flex-col items-center">
+        <div id="crosshairBubble" class="bg-[#21201F] text-white text-[11px] font-bold px-3 py-1 rounded-full shadow-lg mb-1 whitespace-nowrap">
+            Уточните место подачи
+        </div>
+        <div class="w-9 h-9 rounded-full bg-[#FCE000] border-[3.5px] border-[#21201F] shadow-xl flex items-center justify-center">
+            <div class="w-2.5 h-2.5 rounded-full bg-[#21201F]"></div>
+        </div>
+        <div class="w-1 h-3 bg-[#21201F] rounded-b-full"></div>
+        <div class="w-3 h-1 bg-black/30 rounded-full mt-0.5"></div>
+    </div>
+
+    <!-- ==================== 2. TOP NAVIGATION HEADER (taxi.yandex.uz/ru_uz/ style) ==================== -->
+    <header class="fixed top-3 left-3 right-3 sm:top-5 sm:left-5 sm:right-5 z-30 flex items-center justify-between pointer-events-none gap-2">
+        <!-- Left: Yandex Go / 1313 Brand + City Pill -->
+        <div class="flex items-center gap-2 sm:gap-2.5 pointer-events-auto">
+            <div class="bg-white rounded-2xl px-3.5 py-2.5 yandex-pill-shadow flex items-center gap-2.5 border border-black/5">
+                <div class="w-8 h-8 rounded-xl bg-[#FCE000] flex items-center justify-center font-black text-base text-[#21201F] tracking-tighter">
+                    Go
+                </div>
+                <div class="leading-none">
+                    <div class="font-extrabold text-sm sm:text-base tracking-tight text-[#21201F]">1313 <span class="font-black">Go</span></div>
+                    <div class="text-[10px] font-bold text-gray-500 mt-0.5">1313 Taxi • Гиждуван</div>
+                </div>
+            </div>
+
+            <!-- City Location Pill -->
+            <button onclick="recenterGijduvon()" title="Центр Гиждувана"
+                class="bg-white hover:bg-[#F5F4F2] rounded-2xl px-3.5 py-2.5 yandex-pill-shadow flex items-center gap-1.5 text-xs sm:text-sm font-bold text-[#21201F] border border-black/5 transition">
+                <svg class="w-4 h-4 text-[#21201F]" fill="currentColor" viewBox="0 0 24 24">
+                    <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5A2.5 2.5 0 1112 6.5a2.5 2.5 0 010 5z"/>
+                </svg>
+                <span data-i18n="cityPill">Гиждуван</span>
+            </button>
+        </div>
+
+        <!-- Right: 1313 Quick Call, Tariffs Info, Language Switcher (RU/UZ), Login -->
+        <div class="flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
+            <button onclick="openModal('call1313Modal')"
+                class="bg-[#FCE000] hover:bg-[#F5D600] text-[#21201F] font-black text-xs sm:text-sm px-3.5 py-2.5 rounded-2xl yandex-pill-shadow flex items-center gap-1.5 transition active:scale-95">
+                <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
+                    <path d="M6.62 10.79a15.05 15.05 0 006.59 6.59l2.2-2.2a1 1 0 011.01-.24c1.12.37 2.33.57 3.58.57a1 1 0 011 1V20a1 1 0 01-1 1C10.07 21 3 13.93 3 5a1 1 0 011-1h3.5a1 1 0 011 1c0 1.25.2 2.46.57 3.58a1 1 0 01-.25 1.01l-2.2 2.2z"/>
+                </svg>
+                <span>1313</span>
+            </button>
+
+            <button onclick="openModal('tariffsInfoModal')"
+                class="hidden md:flex bg-white hover:bg-[#F5F4F2] text-[#21201F] font-bold text-xs sm:text-sm px-4 py-2.5 rounded-2xl yandex-pill-shadow border border-black/5 transition">
+                <span data-i18n="navTariffs">Тарифы</span>
+            </button>
+
+            <!-- Language Switcher (RU / UZ) -->
+            <div class="bg-white rounded-2xl p-1 yandex-pill-shadow border border-black/5 flex items-center">
+                <button onclick="setLang('ru')" id="langBtnRu" class="px-2.5 py-1.5 rounded-xl text-xs font-extrabold bg-[#21201F] text-white transition">RU</button>
+                <button onclick="setLang('uz')" id="langBtnUz" class="px-2.5 py-1.5 rounded-xl text-xs font-extrabold text-gray-600 hover:text-black transition">UZ</button>
+            </div>
+
+            <button onclick="openModal('loginModal')"
+                class="bg-white hover:bg-[#F5F4F2] text-[#21201F] font-bold text-xs sm:text-sm px-3.5 sm:px-4 py-2.5 rounded-2xl yandex-pill-shadow border border-black/5 transition">
+                <span id="headerUserLabel" data-i18n="navLogin">Войти</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- Custom Map Zoom & Geolocate Controls (Right Side) -->
+    <div class="fixed right-3 sm:right-5 top-20 sm:top-1/2 sm:-translate-y-1/2 z-20 flex flex-col gap-2">
+        <button onclick="map.zoomIn()" aria-label="Zoom in"
+            class="w-11 h-11 rounded-2xl bg-white hover:bg-[#F5F4F2] yandex-pill-shadow font-bold text-xl text-[#21201F] flex items-center justify-center transition">+</button>
+        <button onclick="map.zoomOut()" aria-label="Zoom out"
+            class="w-11 h-11 rounded-2xl bg-white hover:bg-[#F5F4F2] yandex-pill-shadow font-bold text-xl text-[#21201F] flex items-center justify-center transition">−</button>
+        <button onclick="recenterGijduvon()" title="Моё местоположение / Центр Гиждувана"
+            class="w-11 h-11 rounded-2xl bg-white hover:bg-[#F5F4F2] yandex-pill-shadow text-[#21201F] flex items-center justify-center transition">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <polygon points="3 11 22 2 13 21 11 13 3 11"/>
+            </svg>
+        </button>
+    </div>
+
+    <!-- ==================== 3. FLOATING LEFT ORDER CARD (taxi.yandex.uz/ru_uz/) ==================== -->
+    <aside id="orderSidebar"
+        class="fixed bottom-0 left-0 right-0 sm:top-20 sm:bottom-auto sm:left-5 sm:right-auto sm:w-[416px] z-30 bg-white rounded-t-[24px] sm:rounded-[24px] yandex-card-shadow border border-black/5 max-h-[82vh] sm:max-h-[calc(100vh-100px)] flex flex-col">
+
+        <!-- Mobile Drag Pill -->
+        <div class="w-full flex justify-center pt-2.5 pb-1 sm:hidden shrink-0">
+            <div class="w-10 h-1 rounded-full bg-gray-300"></div>
+        </div>
+
+        <!-- VIEW 1: ORDER FORM -->
+        <div id="orderFormView" class="p-4 sm:p-5 space-y-3.5 overflow-y-auto">
+            <!-- Address Inputs Box -->
+            <div class="bg-[#F5F4F2] rounded-2xl p-3 space-y-2 relative">
+                <!-- Point A: Откуда -->
+                <div class="flex items-center gap-2.5">
+                    <div class="w-5 h-5 rounded-full bg-[#FCE000] border-[4px] border-[#21201F] shrink-0"></div>
+                    <div class="flex-1 min-w-0">
+                        <div class="text-[10px] font-bold uppercase tracking-wider text-gray-400" data-i18n="labelFrom">Откуда</div>
+                        <input id="inputFrom" type="text" autocomplete="off"
+                            onfocus="openPlaceDropdown('A')" oninput="filterPlaceDropdown('A', this.value)"
+                            class="w-full bg-transparent text-sm font-bold text-[#21201F] focus:outline-none truncate">
+                    </div>
+                    <button onclick="setMapSelectionTarget('A')" id="btnPickMapA"
+                        class="text-[11px] font-bold bg-white hover:bg-gray-100 text-[#21201F] px-2.5 py-1 rounded-lg shadow-xs shrink-0 transition"
+                        data-i18n="btnMap">Карта</button>
+                </div>
+
+                <!-- Divider + Swap Button -->
+                <div class="flex items-center gap-2.5">
+                    <div class="w-5 flex justify-center">
+                        <div class="w-[1.5px] h-3 bg-gray-300"></div>
+                    </div>
+                    <div class="flex-1 h-[1px] bg-gray-200/80"></div>
+                    <button onclick="swapPoints()" title="Поменять местами"
+                        class="w-7 h-7 rounded-full bg-white hover:bg-gray-100 text-gray-700 font-bold text-xs shadow-xs flex items-center justify-center transition">
+                        ⇅
+                    </button>
+                </div>
+
+                <!-- Point B: Куда -->
+                <div class="flex items-center gap-2.5">
+                    <div class="w-5 h-5 rounded-full bg-[#21201F] border-[4px] border-[#FCE000] shrink-0"></div>
+                    <div class="flex-1 min-w-0">
+                        <div class="text-[10px] font-bold uppercase tracking-wider text-gray-400" data-i18n="labelTo">Куда</div>
+                        <input id="inputTo" type="text" autocomplete="off"
+                            onfocus="openPlaceDropdown('B')" oninput="filterPlaceDropdown('B', this.value)"
+                            class="w-full bg-transparent text-sm font-bold text-[#21201F] focus:outline-none truncate">
+                    </div>
+                    <button onclick="clearPointB()" title="Очистить"
+                        class="w-6 h-6 rounded-full hover:bg-gray-200 text-gray-400 hover:text-gray-700 font-bold text-sm flex items-center justify-center">
+                        ×
+                    </button>
+                    <button onclick="setMapSelectionTarget('B')" id="btnPickMapB"
+                        class="text-[11px] font-bold bg-white hover:bg-gray-100 text-[#21201F] px-2.5 py-1 rounded-lg shadow-xs shrink-0 transition"
+                        data-i18n="btnMap">Карта</button>
+                </div>
+
+                <!-- Autocomplete Dropdown for G'ijduvon POIs -->
+                <div id="placesDropdown" class="hidden absolute left-0 right-0 top-full mt-1.5 bg-white rounded-2xl yandex-card-shadow border border-gray-200 max-h-56 overflow-y-auto z-50 divide-y divide-gray-100"></div>
+            </div>
+
+            <!-- Quick G'ijduvon Landmark Chips -->
+            <div id="quickChipsContainer" class="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5"></div>
+
+            <!-- Real OSRM Route Distance & Duration Strip -->
+            <div class="flex items-center justify-between bg-[#F5F4F2] px-3.5 py-2 rounded-xl text-xs font-semibold text-gray-700">
+                <div class="flex items-center gap-2">
+                    <span>🛣️ <b id="routeDistLabel">2.8 км</b></span>
+                    <span class="text-gray-300">•</span>
+                    <span>⏱️ <b id="routeTimeLabel">~6 мин</b></span>
+                </div>
+                <span id="routeStatusTag" class="text-[11px] font-bold text-emerald-700 bg-emerald-100/80 px-2 py-0.5 rounded-md" data-i18n="trafficFree">Свободно</span>
+            </div>
+
+            <!-- Horizontal Scrollable Yandex Tariff Cards -->
+            <div id="tariffsRow" class="flex gap-2 overflow-x-auto no-scrollbar pb-1"></div>
+
+            <!-- Payment & Wishes ("Пожелания") Row -->
+            <div class="flex items-center justify-between gap-2">
+                <button onclick="togglePaymentMethod()"
+                    class="flex-1 flex items-center justify-between bg-[#F5F4F2] hover:bg-gray-200/70 px-3.5 py-2.5 rounded-xl text-xs font-bold text-[#21201F] transition">
+                    <span class="flex items-center gap-2">
+                        <span id="payMethodIcon">💵</span>
+                        <span id="payMethodText">Наличные</span>
+                    </span>
+                    <span class="text-gray-400">›</span>
+                </button>
+
+                <button onclick="toggleWishesDrawer()"
+                    class="flex items-center gap-1.5 bg-[#F5F4F2] hover:bg-gray-200/70 px-3.5 py-2.5 rounded-xl text-xs font-bold text-[#21201F] transition">
+                    <span data-i18n="btnWishes">Пожелания</span>
+                    <span id="wishesBadge" class="hidden bg-[#21201F] text-[#FCE000] text-[10px] font-black px-1.5 py-0.2 rounded-full">0</span>
+                </button>
+            </div>
+
+            <!-- Expandable Wishes Drawer -->
+            <div id="wishesDrawer" class="hidden bg-[#F5F4F2] rounded-2xl p-3 space-y-2 animate-panel">
+                <label class="flex items-center justify-between text-xs font-bold cursor-pointer py-1">
+                    <span>❄️ <span data-i18n="wishAc">Кондиционер</span> (+1 500)</span>
+                    <input type="checkbox" id="chkAc" onchange="updateTariffPrices()" class="w-4 h-4 accent-[#21201F]">
+                </label>
+                <label class="flex items-center justify-between text-xs font-bold cursor-pointer py-1">
+                    <span>👶 <span data-i18n="wishChild">Детское кресло</span> (+2 000)</span>
+                    <input type="checkbox" id="chkChild" onchange="updateTariffPrices()" class="w-4 h-4 accent-[#21201F]">
+                </label>
+                <label class="flex items-center justify-between text-xs font-bold cursor-pointer py-1">
+                    <span>🧳 <span data-i18n="wishLuggage">Пустой багажник</span> (+2 000)</span>
+                    <input type="checkbox" id="chkLuggage" onchange="updateTariffPrices()" class="w-4 h-4 accent-[#21201F]">
+                </label>
+                <input id="driverNoteInput" type="text"
+                    placeholder="Комментарий водителю..."
+                    class="w-full bg-white px-3 py-2 rounded-xl text-xs font-semibold border border-gray-200 focus:outline-none focus:border-[#21201F]">
+            </div>
+
+            <!-- Iconic Yandex Bright Yellow Order CTA Button -->
+            <button onclick="startOrderLifecycle()" id="mainOrderBtn"
+                class="w-full bg-[#FCE000] hover:bg-[#F5D600] active:scale-[0.99] text-[#21201F] font-extrabold text-base py-4 px-5 rounded-2xl shadow-sm transition flex items-center justify-between">
+                <span data-i18n="btnOrder">Заказать</span>
+                <span id="ctaFareLabel" class="font-black text-base">7 000 сум</span>
+            </button>
+        </div>
+
+        <!-- VIEW 2: ACTIVE RIDE LIFECYCLE -->
+        <div id="activeRideView" class="hidden p-4 sm:p-5 space-y-4 animate-panel overflow-y-auto">
+            <div class="flex items-start justify-between gap-2">
+                <div>
+                    <span id="rideBadge" class="inline-block bg-[#FCE000] text-[#21201F] text-[10px] font-black uppercase px-2.5 py-0.5 rounded-md mb-1">
+                        ПОИСК МАШИНЫ
+                    </span>
+                    <h3 id="rideHeading" class="text-lg font-black text-[#21201F] leading-tight">Поиск машины рядом в Гиждуване...</h3>
+                    <p id="rideSubheading" class="text-xs font-medium text-gray-500 mt-0.5">Подбираем ближайший свободный автомобиль</p>
+                </div>
+                <div class="bg-[#21201F] text-white px-3 py-2 rounded-2xl text-center shrink-0">
+                    <div id="rideEtaNumber" class="font-black text-lg text-[#FCE000] leading-none">•••</div>
+                    <div class="text-[10px] font-bold text-gray-300 mt-0.5" data-i18n="minUnit">мин</div>
+                </div>
+            </div>
+
+            <!-- Linear Progress -->
+            <div class="w-full h-1.5 bg-gray-100 rounded-full overflow-hidden">
+                <div id="rideProgressFill" class="h-full bg-[#FCE000] transition-all duration-300" style="width: 15%"></div>
+            </div>
+
+            <!-- Assigned Driver Card (Hidden while searching) -->
+            <div id="driverAssignedCard" class="hidden bg-[#F5F4F2] rounded-2xl p-3.5 space-y-3">
+                <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-3">
+                        <div class="w-12 h-12 rounded-2xl bg-[#21201F] text-[#FCE000] font-black text-base flex items-center justify-center">
+                            ШК
+                        </div>
+                        <div>
+                            <div class="flex items-center gap-1.5">
+                                <span id="drvNameLabel" class="font-extrabold text-sm">Шерзод К.</span>
+                                <span class="bg-white text-[11px] font-extrabold px-1.5 py-0.5 rounded-md shadow-2xs">4.98 ★</span>
+                            </div>
+                            <div id="drvCarLabel" class="text-xs font-semibold text-gray-600 mt-0.5">Белый Chevrolet Cobalt</div>
+                        </div>
+                    </div>
+
+                    <!-- Authentic 80 Bukhara Region Plate -->
+                    <div class="bg-white border-2 border-[#21201F] rounded-lg px-2 py-1 text-center shrink-0">
+                        <div class="flex items-center gap-1 font-mono font-black text-xs text-[#21201F]">
+                            <span class="bg-blue-600 text-white text-[9px] px-1 rounded-xs">80</span>
+                            <span id="drvPlateLabel">A 713 BA</span>
+                        </div>
+                        <div class="text-[8px] font-bold text-gray-400 tracking-widest">UZ</div>
+                    </div>
+                </div>
+
+                <!-- Active Route Addresses -->
+                <div class="bg-white rounded-xl p-2.5 text-xs space-y-1.5 border border-gray-200/60">
+                    <div class="flex items-center gap-2 truncate">
+                        <span class="w-2 h-2 rounded-full bg-[#FCE000] border-2 border-[#21201F] shrink-0"></span>
+                        <span id="activeFromSummary" class="font-semibold text-gray-700 truncate"></span>
+                    </div>
+                    <div class="flex items-center gap-2 truncate">
+                        <span class="w-2 h-2 rounded-full bg-[#21201F] shrink-0"></span>
+                        <span id="activeToSummary" class="font-semibold text-gray-700 truncate"></span>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-2">
+                    <button onclick="openModal('call1313Modal')"
+                        class="bg-white hover:bg-gray-50 py-2.5 rounded-xl font-bold text-xs text-[#21201F] shadow-2xs transition"
+                        data-i18n="btnCallDriver">📞 Позвонить</button>
+                    <button onclick="cancelOrderLifecycle()"
+                        class="bg-rose-50 hover:bg-rose-100 py-2.5 rounded-xl font-bold text-xs text-rose-600 transition"
+                        data-i18n="btnCancel">✕ Отменить</button>
+                </div>
+            </div>
+
+            <button id="btnCancelSearch" onclick="cancelOrderLifecycle()"
+                class="w-full bg-[#F5F4F2] hover:bg-gray-200 text-[#21201F] font-bold text-xs sm:text-sm py-3 rounded-2xl transition"
+                data-i18n="btnCancelSearch">Отменить поиск</button>
+        </div>
+    </aside>
+
+    <!-- ==================== 4. MODALS (1313 CALL, TARIFFS, LOGIN, RECEIPT) ==================== -->
+    <!-- 1313 Quick Call Modal -->
+    <div id="call1313Modal" onclick="closeModal('call1313Modal')" class="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 hidden items-center justify-center p-4">
+        <div onclick="event.stopPropagation()" class="bg-white w-full max-w-sm rounded-3xl p-6 text-center space-y-4 yandex-card-shadow animate-panel">
+            <div class="w-16 h-16 rounded-2xl bg-[#FCE000] text-[#21201F] font-black text-2xl flex items-center justify-center mx-auto">1313</div>
+            <div>
+                <h3 class="text-xl font-black" data-i18n="modal1313Title">Диспетчерская служба 1313</h3>
+                <p class="text-xs text-gray-500 mt-1" data-i18n="modal1313Sub">Круглосуточный заказ такси по всему Гиждуванскому району</p>
+            </div>
+            <div class="grid grid-cols-2 gap-2.5">
+                <a href="tel:1313" class="bg-[#FCE000] hover:bg-[#F5D600] text-[#21201F] font-black py-3 rounded-2xl text-sm flex items-center justify-center gap-1.5">
+                    📞 1313
+                </a>
+                <button onclick="closeModal('call1313Modal')" class="bg-[#F5F4F2] hover:bg-gray-200 text-[#21201F] font-bold py-3 rounded-2xl text-sm" data-i18n="btnClose">Закрыть</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Tariffs Info Modal -->
+    <div id="tariffsInfoModal" onclick="closeModal('tariffsInfoModal')" class="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 hidden items-center justify-center p-4">
+        <div onclick="event.stopPropagation()" class="bg-white w-full max-w-md rounded-3xl p-6 space-y-4 yandex-card-shadow animate-panel">
+            <div class="flex items-center justify-between">
+                <h3 class="text-lg font-black" data-i18n="navTariffs">Тарифы в Гиждуване</h3>
+                <button onclick="closeModal('tariffsInfoModal')" class="w-8 h-8 rounded-full bg-gray-100 font-bold">✕</button>
+            </div>
+            <div id="tariffsModalList" class="space-y-2.5 text-xs"></div>
+        </div>
+    </div>
+
+    <!-- Login Modal -->
+    <div id="loginModal" onclick="closeModal('loginModal')" class="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 hidden items-center justify-center p-4">
+        <div onclick="event.stopPropagation()" class="bg-white w-full max-w-sm rounded-3xl p-6 space-y-4 yandex-card-shadow animate-panel">
+            <div class="flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                    <span class="w-7 h-7 rounded-lg bg-[#FCE000] font-black text-xs flex items-center justify-center">Go</span>
+                    <h3 class="text-lg font-black">Яндекс ID</h3>
+                </div>
+                <button onclick="closeModal('loginModal')" class="w-8 h-8 rounded-full bg-gray-100 font-bold">✕</button>
+            </div>
+            <p class="text-xs text-gray-500" data-i18n="loginSub">Введите номер телефона для быстрого заказа такси в Гиждуване</p>
+            <input id="phoneInput" type="tel" value="+998 90 713-13-13"
+                class="w-full px-4 py-3 rounded-2xl bg-[#F5F4F2] font-bold text-sm focus:outline-none focus:ring-2 focus:ring-[#FCE000]">
+            <button onclick="submitLogin()" class="w-full bg-[#FCE000] hover:bg-[#F5D600] text-[#21201F] font-black py-3.5 rounded-2xl text-sm" data-i18n="btnContinue">
+                Продолжить
+            </button>
+        </div>
+    </div>
+
+    <!-- Arrival Completion Receipt Modal -->
+    <div id="receiptModal" class="fixed inset-0 bg-black/55 backdrop-blur-xs z-50 hidden items-center justify-center p-4">
+        <div class="bg-white w-full max-w-sm rounded-3xl p-6 text-center space-y-4 yandex-card-shadow animate-panel">
+            <div class="w-14 h-14 rounded-2xl bg-[#FCE000] text-[#21201F] text-2xl font-black flex items-center justify-center mx-auto">✓</div>
+            <div>
+                <h3 class="text-xl font-black" data-i18n="receiptTitle">Вы приехали!</h3>
+                <p class="text-xs text-gray-500 mt-1" data-i18n="receiptSub">Спасибо за поездку с Яндекс Go / 1313 Taxi</p>
+            </div>
+            <div class="bg-[#F5F4F2] rounded-2xl p-4 space-y-2 text-xs">
+                <div class="flex justify-between">
+                    <span class="text-gray-500" data-i18n="recTariffLbl">Тариф:</span>
+                    <span id="recTariffVal" class="font-extrabold">Комфорт</span>
+                </div>
+                <div class="flex justify-between">
+                    <span class="text-gray-500" data-i18n="recPayLbl">Оплата:</span>
+                    <span id="recPayVal" class="font-extrabold">Наличные</span>
+                </div>
+                <div class="flex justify-between border-t border-gray-200 pt-2 text-sm">
+                    <span class="font-extrabold" data-i18n="recTotalLbl">Итого:</span>
+                    <span id="recTotalVal" class="font-black bg-[#FCE000] px-2 py-0.5 rounded-md">7 000 сум</span>
+                </div>
+            </div>
+            <div class="flex justify-center gap-1.5 text-2xl">
+                <button onclick="rateRide(1)" class="rate-star text-amber-400">★</button>
+                <button onclick="rateRide(2)" class="rate-star text-amber-400">★</button>
+                <button onclick="rateRide(3)" class="rate-star text-amber-400">★</button>
+                <button onclick="rateRide(4)" class="rate-star text-amber-400">★</button>
+                <button onclick="rateRide(5)" class="rate-star text-amber-400">★</button>
+            </div>
+            <button onclick="resetAfterReceipt()" class="w-full bg-[#21201F] text-[#FCE000] font-black py-3.5 rounded-2xl text-sm" data-i18n="btnNewOrder">
+                Новый заказ
+            </button>
+        </div>
+    </div>
+
+    <!-- Subtle Floating Notification Toast -->
+    <div id="toastMsg" class="fixed top-20 left-1/2 -translate-x-1/2 z-50 hidden bg-[#21201F] text-white text-xs font-bold px-4 py-2.5 rounded-2xl shadow-xl"></div>
+
+    <script>
+        /* =========================================================================
+           1. BILINGUAL DICTIONARY (RU DEFAULT matching /ru_uz/ + UZ SWITCHER)
+        ========================================================================= */
+        let currentLang = 'ru';
+
+        const I18N = {
+            ru: {
+                cityPill: 'Гиждуван',
+                navTariffs: 'Тарифы',
+                navLogin: 'Войти',
+                labelFrom: 'Откуда',
+                labelTo: 'Куда',
+                btnMap: 'Карта',
+                trafficFree: 'Свободно',
+                btnWishes: 'Пожелания',
+                wishAc: 'Кондиционер',
+                wishChild: 'Детское кресло',
+                wishLuggage: 'Пустой багажник',
+                btnOrder: 'Заказать',
+                minUnit: 'мин',
+                btnCallDriver: '📞 Позвонить',
+                btnCancel: '✕ Отменить',
+                btnCancelSearch: 'Отменить поиск',
+                modal1313Title: 'Диспетчерская служба 1313',
+                modal1313Sub: 'Круглосуточный заказ такси по всему Гиждуванскому району',
+                btnClose: 'Закрыть',
+                loginSub: 'Введите номер телефона для быстрого заказа такси в Гиждуване',
+                btnContinue: 'Продолжить',
+                receiptTitle: 'Вы приехали!',
+                receiptSub: 'Спасибо за поездку с Яндекс Go / 1313 Taxi',
+                recTariffLbl: 'Тариф:',
+                recPayLbl: 'Оплата:',
+                recTotalLbl: 'Итого:',
+                btnNewOrder: 'Новый заказ',
+                crosshairDefault: 'Уточните место подачи',
+                crosshairDest: 'Укажите точку назначения',
+                currency: 'сум',
+                kmUnit: 'км',
+                payCash: 'Наличные',
+                payCard: 'Uzcard / Humo **** 4821',
+                searchingTitle: 'Поиск машины рядом в Гиждуване...',
+                searchingSub: 'Подбираем ближайший свободный автомобиль',
+                arrivingBadge: 'МАШИНА НАЗНАЧЕНА',
+                arrivingSub: 'Водитель выехал к точке подачи',
+                inTripBadge: 'В ПУТИ',
+                inTripHeading: 'Поездка началась',
+                inTripSub: 'Следуем по маршруту в Гиждуване'
+            },
+            uz: {
+                cityPill: "G'ijduvon",
+                navTariffs: 'Tariflar',
+                navLogin: 'Kirish',
+                labelFrom: 'Qayerdan',
+                labelTo: 'Qayerga',
+                btnMap: 'Xarita',
+                trafficFree: "Yo'l ochiq",
+                btnWishes: 'Istaklar',
+                wishAc: 'Konditsioner',
+                wishChild: "Bolalar o'rindig'i",
+                wishLuggage: "Bo'sh bagaj",
+                btnOrder: 'Buyurtma berish',
+                minUnit: 'daq',
+                btnCallDriver: "📞 Qo'ng'iroq",
+                btnCancel: '✕ Bekor qilish',
+                btnCancelSearch: 'Qidiruvni bekor qilish',
+                modal1313Title: '1313 Dispetcherlik Xizmati',
+                modal1313Sub: "G'ijduvon tumani bo'ylab 24/7 tezkor taksi chaqirish",
+                btnClose: 'Yopish',
+                loginSub: "G'ijduvonda tezkor taksi chaqirish uchun telefon raqamingizni kiriting",
+                btnContinue: 'Davom etish',
+                receiptTitle: 'Manzilga yetib keldingiz!',
+                receiptSub: "Yandex Go / 1313 Taxi bilan safar qilganingiz uchun rahmat",
+                recTariffLbl: 'Tarif:',
+                recPayLbl: "To'lov:",
+                recTotalLbl: 'Jami:',
+                btnNewOrder: 'Yangi buyurtma',
+                crosshairDefault: 'Olib ketish joyini belgilang',
+                crosshairDest: 'Boradigan manzilni belgilang',
+                currency: "so'm",
+                kmUnit: 'km',
+                payCash: 'Naqd pul',
+                payCard: 'Uzcard / Humo **** 4821',
+                searchingTitle: "G'ijduvonda yaqin mashina qidirilmoqda...",
+                searchingSub: "Eng yaqin bo'sh avtomobil tanlanmoqda",
+                arrivingBadge: 'MASHINA TAYINLANDI',
+                arrivingSub: "Haydovchi siz tomonga yo'lga chiqdi",
+                inTripBadge: 'SAFARDASIZ',
+                inTripHeading: 'Safar boshlandi',
+                inTripSub: "G'ijduvon ko'chalari bo'ylab harakatlanmoqdamiz"
+            }
+        };
+
+        /* =========================================================================
+           2. REAL G'IJDUVON LANDMARKS & POIS (EXACT COORDINATES)
+        ========================================================================= */
+        const GIJDUVON_CENTER = [40.1000, 64.6833];
+
+        const GIJDUVON_POIS = [
+            { id: 'bozor', ru: 'Гиждуванский Дехканский Базар', uz: "G'ijduvon Dehqon Bozori", shortRu: 'Базар', shortUz: 'Bozor', icon: '🛍️', lat: 40.1018, lng: 64.6795, chip: true },
+            { id: 'ziyoratgoh', ru: 'Комплекс Абдухалика Гиждувани', uz: "Abduxoliq G'ijduvoniy Majmuasi", shortRu: 'Зиёратгох', shortUz: 'Ziyoratgoh', icon: '🕌', lat: 40.1045, lng: 64.6812, chip: true },
+            { id: 'avtovokzal', ru: 'Автовокзал Гиждуван', uz: "G'ijduvon Avtovokzal", shortRu: 'Автовокзал', shortUz: 'Avtovokzal', icon: '🚌', lat: 40.0942, lng: 64.6885, chip: true },
+            { id: 'shifoxona', ru: 'Центральная районная больница', uz: "G'ijduvon Markaziy Shifoxonasi", shortRu: 'Больница', shortUz: 'Shifoxona', icon: '🏥', lat: 40.1085, lng: 64.6740, chip: true },
+            { id: 'hokimiyat', ru: 'Хокимият Гиждуванского района', uz: "G'ijduvon Tuman Hokimiyati", shortRu: 'Хокимият', shortUz: 'Hokimiyat', icon: '🏛️', lat: 40.1005, lng: 64.6838, chip: false },
+            { id: 'shashlik', ru: 'Центр Гиждуванского шашлыка (ул. Бухарская)', uz: "G'ijduvon Shashlik Markazi (Buxoro ko'chasi)", shortRu: 'Шашлычная', shortUz: 'Shashlik', icon: '🍢', lat: 40.0980, lng: 64.6850, chip: false },
+            { id: 'zafarobod', ru: 'Перекрёсток Зафарабад / Трасса М-37', uz: 'Zafarobod / M-37 Chorrahasi', shortRu: 'Трасса М-37', shortUz: 'M-37 Chorraha', icon: '🛣️', lat: 40.1120, lng: 64.6920, chip: false },
+            { id: 'bog', ru: 'Парк культуры и отдыха Гиждуван', uz: "G'ijduvon Istirohat Bog'i", shortRu: 'Парк отдыха', shortUz: "Istirohat bog'i", icon: '🌳', lat: 40.1030, lng: 64.6865, chip: false }
+        ];
+
+        const TARIFFS = [
+            {
+                id: 'economy', ru: 'Эконом', uz: 'Start',
+                carsRu: 'Chevrolet Cobalt, Nexia 3', carsUz: 'Chevrolet Cobalt, Nexia 3',
+                base: 5000, perKm: 1300, eta: 2,
+                svg: `<svg viewBox="0 0 84 36" class="w-14 h-7"><rect x="12" y="14" width="60" height="14" rx="6" fill="#FFFFFF" stroke="#21201F" stroke-width="2"/><path d="M22 14 L30 6 H54 L62 14 Z" fill="#E5E7EB" stroke="#21201F" stroke-width="2"/><circle cx="24" cy="28" r="5" fill="#21201F"/><circle cx="60" cy="28" r="5" fill="#21201F"/></svg>`
+            },
+            {
+                id: 'comfort', ru: 'Комфорт', uz: 'Komfort',
+                carsRu: 'Chevrolet Lacetti, Gentra', carsUz: 'Chevrolet Lacetti, Gentra',
+                base: 7000, perKm: 1700, eta: 3,
+                svg: `<svg viewBox="0 0 84 36" class="w-14 h-7"><rect x="9" y="14" width="66" height="14" rx="6" fill="#FCE000" stroke="#21201F" stroke-width="2"/><path d="M20 14 L29 6 H55 L64 14 Z" fill="#FEF08A" stroke="#21201F" stroke-width="2"/><circle cx="23" cy="28" r="5" fill="#21201F"/><circle cx="61" cy="28" r="5" fill="#21201F"/></svg>`
+            },
+            {
+                id: 'comfort_plus', ru: 'Комфорт+', uz: 'Komfort+',
+                carsRu: 'Chevrolet Malibu, Tracker', carsUz: 'Chevrolet Malibu, Tracker',
+                base: 10000, perKm: 2200, eta: 5,
+                svg: `<svg viewBox="0 0 84 36" class="w-14 h-7"><rect x="7" y="13" width="70" height="15" rx="6" fill="#21201F"/><path d="M19 13 L29 5 H55 L65 13 Z" fill="#4B5563"/><circle cx="22" cy="28" r="5" fill="#FCE000" stroke="#21201F" stroke-width="2"/><circle cx="62" cy="28" r="5" fill="#FCE000" stroke="#21201F" stroke-width="2"/></svg>`
+            },
+            {
+                id: 'minivan', ru: 'Минивэн', uz: 'Miniven',
+                carsRu: 'Damas, Orlando (7 мест)', carsUz: "Damas, Orlando (7 o'rin)",
+                base: 14000, perKm: 2600, eta: 6,
+                svg: `<svg viewBox="0 0 84 36" class="w-14 h-7"><rect x="10" y="9" width="64" height="19" rx="5" fill="#F3F4F6" stroke="#21201F" stroke-width="2"/><rect x="16" y="12" width="14" height="8" rx="2" fill="#BAE6FD"/><rect x="34" y="12" width="16" height="8" rx="2" fill="#BAE6FD"/><rect x="54" y="12" width="14" height="8" rx="2" fill="#BAE6FD"/><circle cx="23" cy="28" r="5" fill="#21201F"/><circle cx="61" cy="28" r="5" fill="#21201F"/></svg>`
+            },
+            {
+                id: 'delivery', ru: 'Доставка', uz: 'Yetkazish',
+                carsRu: 'Курьер по Гиждувану', carsUz: "G'ijduvon bo'ylab kuryer",
+                base: 6000, perKm: 1500, eta: 4,
+                svg: `<svg viewBox="0 0 84 36" class="w-14 h-7"><rect x="12" y="10" width="38" height="18" rx="4" fill="#FCE000" stroke="#21201F" stroke-width="2"/><path d="M50 14 H64 L70 21 V28 H50 Z" fill="#FFFFFF" stroke="#21201F" stroke-width="2"/><circle cx="24" cy="28" r="5" fill="#21201F"/><circle cx="61" cy="28" r="5" fill="#21201F"/></svg>`
+            }
+        ];
+
+        /* =========================================================================
+           3. APPLICATION STATE & LEAFLET REAL MAP SETUP
+        ========================================================================= */
+        let map;
+        let markerA = null;
+        let markerB = null;
+        let routeLineOutline = null;
+        let routeLineMain = null;
+        let radarMarker = null;
+        let activeCarMarker = null;
+
+        let pointA = { lat: GIJDUVON_POIS[0].lat, lng: GIJDUVON_POIS[0].lng, nameRu: GIJDUVON_POIS[0].ru, nameUz: GIJDUVON_POIS[0].uz };
+        let pointB = { lat: GIJDUVON_POIS[2].lat, lng: GIJDUVON_POIS[2].lng, nameRu: GIJDUVON_POIS[2].ru, nameUz: GIJDUVON_POIS[2].uz };
+        let activeMapTarget = 'A'; // 'A' or 'B'
+        let routeCoords = [];
+        let distanceKm = 2.8;
+        let durationMin = 6;
+        let selectedTariffId = 'comfort';
+        let currentFare = 12000;
+        let payWithCard = false;
+
+        let ridePhase = 'idle'; // 'idle' | 'searching' | 'arriving' | 'in_trip'
+        let rideSimTimer = null;
+
+        function initRealGijduvonMap() {
+            map = L.map('map', {
+                center: GIJDUVON_CENTER,
+                zoom: 15,
+                zoomControl: false
+            });
+
+            // OpenStreetMap standard real street tiles
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                maxZoom: 19,
+                attribution: '&copy; OpenStreetMap • Яндекс Go / 1313 Гиждуван'
+            }).addTo(map);
+
+            // Add all real G'ijduvon POI badges onto the map
+            GIJDUVON_POIS.forEach(poi => {
+                const iconHtml = `<div class="poi-marker-badge"><span>${poi.icon}</span><span class="poi-lbl" data-id="${poi.id}">${currentLang === 'ru' ? poi.shortRu : poi.shortUz}</span></div>`;
+                const customIcon = L.divIcon({
+                    html: iconHtml,
+                    className: '',
+                    iconSize: null,
+                    iconAnchor: [45, 14]
+                });
+                const m = L.marker([poi.lat, poi.lng], { icon: customIcon }).addTo(map);
+                m.on('click', (e) => {
+                    L.DomEvent.stopPropagation(e);
+                    if (ridePhase !== 'idle') return;
+                    selectPoiAsPoint(activeMapTarget, poi);
+                    if (activeMapTarget === 'A') setMapSelectionTarget('B');
+                });
+            });
+
+            // Map click sets active point (A or B)
+            map.on('click', (e) => {
+                if (ridePhase !== 'idle') return;
+                const { lat, lng } = e.latlng;
+                const addr = resolveNearestGijduvonAddress(lat, lng);
+                if (activeMapTarget === 'A') {
+                    pointA = { lat, lng, nameRu: addr.ru, nameUz: addr.uz };
+                    setMapSelectionTarget('B');
+                } else {
+                    pointB = { lat, lng, nameRu: addr.ru, nameUz: addr.uz };
+                }
+                syncAddressInputs();
+                updatePinsAndRoute();
+            });
+
+            // Crosshair drag interaction ("Уточните место подачи")
+            const crosshair = document.getElementById('centerCrosshair');
+            map.on('movestart', () => {
+                if (ridePhase === 'idle') crosshair.classList.add('dragging');
+            });
+            map.on('moveend', () => {
+                crosshair.classList.remove('dragging');
+            });
+
+            updatePinsAndRoute();
+            startAmbientTaxis();
+        }
+
+        function resolveNearestGijduvonAddress(lat, lng) {
+            let closest = null;
+            let minDist = Infinity;
+            for (const p of GIJDUVON_POIS) {
+                const d = Math.hypot(lat - p.lat, lng - p.lng);
+                if (d < minDist) {
+                    minDist = d;
+                    closest = p;
+                }
+            }
+            if (closest && minDist < 0.0025) {
+                return { ru: closest.ru, uz: closest.uz };
+            }
+            const coordStr = `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
+            return {
+                ru: `Гиждуван, рядом с ${closest ? closest.shortRu : 'ул. Бухарская'} (${coordStr})`,
+                uz: `G'ijduvon, ${closest ? closest.shortUz : "Buxoro ko'chasi"} yaqini (${coordStr})`
+            };
+        }
+
+        /* =========================================================================
+           4. REAL STREET ROUTING VIA OSRM API (WITH SMOOTH FALLBACK)
+        ========================================================================= */
+        async function updatePinsAndRoute() {
+            // Update Point A & Point B Leaflet Markers
+            if (markerA) map.removeLayer(markerA);
+            if (markerB) map.removeLayer(markerB);
+
+            const iconA = L.divIcon({ html: `<div class="pin-a-marker">А</div>`, className: '', iconSize: [34, 34], iconAnchor: [17, 17] });
+            const iconB = L.divIcon({ html: `<div class="pin-b-marker">Б</div>`, className: '', iconSize: [34, 34], iconAnchor: [17, 17] });
+
+            markerA = L.marker([pointA.lat, pointA.lng], { icon: iconA, draggable: true }).addTo(map);
+            markerB = L.marker([pointB.lat, pointB.lng], { icon: iconB, draggable: true }).addTo(map);
+
+            markerA.on('dragend', (e) => {
+                const pos = e.target.getLatLng();
+                const addr = resolveNearestGijduvonAddress(pos.lat, pos.lng);
+                pointA = { lat: pos.lat, lng: pos.lng, nameRu: addr.ru, nameUz: addr.uz };
+                syncAddressInputs();
+                updatePinsAndRoute();
+            });
+
+            markerB.on('dragend', (e) => {
+                const pos = e.target.getLatLng();
+                const addr = resolveNearestGijduvonAddress(pos.lat, pos.lng);
+                pointB = { lat: pos.lat, lng: pos.lng, nameRu: addr.ru, nameUz: addr.uz };
+                syncAddressInputs();
+                updatePinsAndRoute();
+            });
+
+            // Fetch real street geometry from OSRM public API
+            const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${pointA.lng},${pointA.lat};${pointB.lng},${pointB.lat}?overview=full&geometries=geojson`;
+            try {
+                const res = await fetch(osrmUrl);
+                if (!res.ok) throw new Error('OSRM unavailable');
+                const data = await res.json();
+                if (data.routes && data.routes.length > 0) {
+                    const r = data.routes[0];
+                    routeCoords = r.geometry.coordinates.map(c => [c[1], c[0]]);
+                    distanceKm = Math.max(0.6, +(r.distance / 1000).toFixed(1));
+                    durationMin = Math.max(2, Math.round(r.duration / 60));
+                } else {
+                    throw new Error('No route found');
+                }
+            } catch (err) {
+                // Smooth fallback street path if offline/blocked
+                const midLat = (pointA.lat + pointB.lat) / 2 + 0.0012;
+                const midLng = (pointA.lng + pointB.lng) / 2 - 0.0012;
+                routeCoords = [
+                    [pointA.lat, pointA.lng],
+                    [midLat, midLng],
+                    [pointB.lat, pointB.lng]
+                ];
+                const rawMeters = map.distance([pointA.lat, pointA.lng], [pointB.lat, pointB.lng]) * 1.25;
+                distanceKm = Math.max(0.7, +(rawMeters / 1000).toFixed(1));
+                durationMin = Math.max(2, Math.round(distanceKm * 2.2 + 1));
+            }
+
+            drawRoutePolyline(routeCoords);
+            updateRouteStatsUI();
+            renderTariffsRow();
+        }
+
+        function drawRoutePolyline(coords) {
+            if (routeLineOutline) map.removeLayer(routeLineOutline);
+            if (routeLineMain) map.removeLayer(routeLineMain);
+
+            routeLineOutline = L.polyline(coords, {
+                color: '#21201F',
+                weight: 9,
+                opacity: 0.9,
+                lineCap: 'round',
+                lineJoin: 'round'
+            }).addTo(map);
+
+            routeLineMain = L.polyline(coords, {
+                color: '#FCE000',
+                weight: 5,
+                opacity: 1,
+                lineCap: 'round',
+                lineJoin: 'round'
+            }).addTo(map);
+        }
+
+        function updateRouteStatsUI() {
+            const t = I18N[currentLang];
+            document.getElementById('routeDistLabel').textContent = `${distanceKm} ${t.kmUnit}`;
+            document.getElementById('routeTimeLabel').textContent = `~${durationMin} ${t.minUnit}`;
+        }
+
+        /* =========================================================================
+           5. ADDRESS INPUTS, AUTOCOMPLETE & TARIFF CARDS
+        ========================================================================= */
+        function syncAddressInputs() {
+            document.getElementById('inputFrom').value = currentLang === 'ru' ? pointA.nameRu : pointA.nameUz;
+            document.getElementById('inputTo').value = currentLang === 'ru' ? pointB.nameRu : pointB.nameUz;
+        }
+
+        function setMapSelectionTarget(target) {
+            activeMapTarget = target;
+            const t = I18N[currentLang];
+            document.getElementById('crosshairBubble').textContent = target === 'A' ? t.crosshairDefault : t.crosshairDest;
+            document.getElementById('btnPickMapA').className = target === 'A'
+                ? 'text-[11px] font-black bg-[#FCE000] text-[#21201F] px-2.5 py-1 rounded-lg shadow-xs shrink-0 transition'
+                : 'text-[11px] font-bold bg-white hover:bg-gray-100 text-[#21201F] px-2.5 py-1 rounded-lg shadow-xs shrink-0 transition';
+            document.getElementById('btnPickMapB').className = target === 'B'
+                ? 'text-[11px] font-black bg-[#21201F] text-[#FCE000] px-2.5 py-1 rounded-lg shadow-xs shrink-0 transition'
+                : 'text-[11px] font-bold bg-white hover:bg-gray-100 text-[#21201F] px-2.5 py-1 rounded-lg shadow-xs shrink-0 transition';
+        }
+
+        function openPlaceDropdown(which) {
+            setMapSelectionTarget(which);
+            filterPlaceDropdown(which, '');
+        }
+
+        function filterPlaceDropdown(which, query) {
+            const dd = document.getElementById('placesDropdown');
+            const q = query.toLowerCase().trim();
+            const filtered = GIJDUVON_POIS.filter(p =>
+                !q || p.ru.toLowerCase().includes(q) || p.uz.toLowerCase().includes(q)
+            );
+            dd.innerHTML = filtered.map(p => `
+                <button onclick="selectPoiFromDropdown('${which}', '${p.id}')"
+                    class="w-full text-left px-3.5 py-2.5 hover:bg-[#F5F4F2] flex items-center gap-2.5 text-xs font-bold text-[#21201F] transition">
+                    <span class="text-base">${p.icon}</span>
+                    <span class="truncate">${currentLang === 'ru' ? p.ru : p.uz}</span>
+                </button>
+            `).join('');
+            dd.classList.remove('hidden');
+        }
+
+        function selectPoiFromDropdown(which, poiId) {
+            const poi = GIJDUVON_POIS.find(p => p.id === poiId);
+            if (poi) selectPoiAsPoint(which, poi);
+            document.getElementById('placesDropdown').classList.add('hidden');
+        }
+
+        function selectPoiAsPoint(which, poi) {
+            if (which === 'A') {
+                pointA = { lat: poi.lat, lng: poi.lng, nameRu: poi.ru, nameUz: poi.uz };
+            } else {
+                pointB = { lat: poi.lat, lng: poi.lng, nameRu: poi.ru, nameUz: poi.uz };
+            }
+            syncAddressInputs();
+            updatePinsAndRoute();
+            map.panTo([poi.lat, poi.lng]);
+        }
+
+        document.addEventListener('click', (e) => {
+            if (!e.target.closest('#orderFormView')) {
+                document.getElementById('placesDropdown')?.classList.add('hidden');
+            }
+        });
+
+        function renderQuickChips() {
+            const box = document.getElementById('quickChipsContainer');
+            box.innerHTML = GIJDUVON_POIS.filter(p => p.chip).map(p => `
+                <button onclick="selectPoiAsPoint('B', GIJDUVON_POIS.find(x=>x.id==='${p.id}'))"
+                    class="shrink-0 bg-[#F5F4F2] hover:bg-[#FCE000] text-[#21201F] text-xs font-bold px-3 py-1.5 rounded-full transition flex items-center gap-1">
+                    <span>${p.icon}</span>
+                    <span>${currentLang === 'ru' ? p.shortRu : p.shortUz}</span>
+                </button>
+            `).join('');
+        }
+
+        function swapPoints() {
+            const tmp = { ...pointA };
+            pointA = { ...pointB };
+            pointB = tmp;
+            syncAddressInputs();
+            updatePinsAndRoute();
+        }
+
+        function clearPointB() {
+            document.getElementById('inputTo').value = '';
+            document.getElementById('inputTo').focus();
+            openPlaceDropdown('B');
+        }
+
+        function formatFare(val) {
+            const rounded = Math.round(val / 500) * 500;
+            return rounded.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' ' + I18N[currentLang].currency;
+        }
+
+        function renderTariffsRow() {
+            let extra = 0;
+            let wishesCount = 0;
+            if (document.getElementById('chkAc')?.checked) { extra += 1500; wishesCount++; }
+            if (document.getElementById('chkChild')?.checked) { extra += 2000; wishesCount++; }
+            if (document.getElementById('chkLuggage')?.checked) { extra += 2000; wishesCount++; }
+
+            const wBadge = document.getElementById('wishesBadge');
+            if (wBadge) {
+                wBadge.textContent = wishesCount;
+                wBadge.classList.toggle('hidden', wishesCount === 0);
+            }
+
+            const row = document.getElementById('tariffsRow');
+            const t = I18N[currentLang];
+
+            row.innerHTML = TARIFFS.map(tf => {
+                const price = Math.round((tf.base + distanceKm * tf.perKm + extra) / 500) * 500;
+                const active = tf.id === selectedTariffId;
+                if (active) currentFare = price;
+
+                return `
+                    <button onclick="selectTariff('${tf.id}')"
+                        class="shrink-0 w-[108px] p-2.5 rounded-2xl border-2 text-left transition flex flex-col justify-between ${
+                            active ? 'bg-white border-[#FCE000] shadow-md' : 'bg-[#F5F4F2] border-transparent hover:bg-gray-200/70'
+                        }">
+                        <div>
+                            <div class="text-[10px] font-extrabold text-gray-500">${tf.eta} ${t.minUnit}</div>
+                            <div class="my-1">${tf.svg}</div>
+                            <div class="font-extrabold text-xs text-[#21201F] truncate">${currentLang === 'ru' ? tf.ru : tf.uz}</div>
+                        </div>
+                        <div class="font-black text-xs text-[#21201F] mt-1">${formatFare(price)}</div>
+                    </button>
+                `;
+            }).join('');
+
+            document.getElementById('ctaFareLabel').textContent = formatFare(currentFare);
+            renderTariffsModalList();
+        }
+
+        function selectTariff(id) {
+            selectedTariffId = id;
+            renderTariffsRow();
+        }
+
+        function togglePaymentMethod() {
+            payWithCard = !payWithCard;
+            const t = I18N[currentLang];
+            document.getElementById('payMethodIcon').textContent = payWithCard ? '💳' : '💵';
+            document.getElementById('payMethodText').textContent = payWithCard ? t.payCard : t.payCash;
+        }
+
+        function toggleWishesDrawer() {
+            document.getElementById('wishesDrawer').classList.toggle('hidden');
+        }
+
+        /* =========================================================================
+           6. LIVE ORDER LIFECYCLE SIMULATION ON REAL G'IJDUVON STREETS
+        ========================================================================= */
+        function startOrderLifecycle() {
+            if (ridePhase !== 'idle') return;
+            ridePhase = 'searching';
+            const t = I18N[currentLang];
+
+            document.getElementById('centerCrosshair').classList.add('hidden');
+            document.getElementById('orderFormView').classList.add('hidden');
+            document.getElementById('activeRideView').classList.remove('hidden');
+            document.getElementById('driverAssignedCard').classList.add('hidden');
+            document.getElementById('btnCancelSearch').classList.remove('hidden');
+
+            document.getElementById('rideBadge').textContent = currentLang === 'ru' ? 'ПОИСК МАШИНЫ' : 'MASHINA QIDIRILMOQDA';
+            document.getElementById('rideHeading').textContent = t.searchingTitle;
+            document.getElementById('rideSubheading').textContent = t.searchingSub;
+            document.getElementById('rideEtaNumber').textContent = '•••';
+            document.getElementById('rideProgressFill').style.width = '18%';
+
+            // Pulsing radar ring at Point A on map
+            const radarIcon = L.divIcon({
+                html: `<div class="radar-pulse-circle"></div>`,
+                className: '',
+                iconSize: [64, 64],
+                iconAnchor: [32, 32]
+            });
+            radarMarker = L.marker([pointA.lat, pointA.lng], { icon: radarIcon }).addTo(map);
+            map.setView([pointA.lat, pointA.lng], 16);
+
+            rideSimTimer = setTimeout(() => {
+                beginDriverApproach();
+            }, 2500);
+        }
+
+        function beginDriverApproach() {
+            if (ridePhase !== 'searching') return;
+            ridePhase = 'arriving';
+            const t = I18N[currentLang];
+
+            if (radarMarker) { map.removeLayer(radarMarker); radarMarker = null; }
+
+            document.getElementById('btnCancelSearch').classList.add('hidden');
+            document.getElementById('driverAssignedCard').classList.remove('hidden');
+
+            const tfObj = TARIFFS.find(x => x.id === selectedTariffId);
+            document.getElementById('drvCarLabel').textContent = currentLang === 'ru' ? 'Белый Chevrolet Cobalt' : 'Oq Chevrolet Cobalt';
+            document.getElementById('activeFromSummary').textContent = currentLang === 'ru' ? pointA.nameRu : pointA.nameUz;
+            document.getElementById('activeToSummary').textContent = currentLang === 'ru' ? pointB.nameRu : pointB.nameUz;
+
+            document.getElementById('rideBadge').textContent = t.arrivingBadge;
+            document.getElementById('rideHeading').textContent = currentLang === 'ru' ? 'Через 3 мин приедет Шерзод К.' : '3 daqiqada Sherzod K. keladi';
+            document.getElementById('rideSubheading').textContent = t.arrivingSub;
+            document.getElementById('rideProgressFill').style.width = '45%';
+
+            // Spawn assigned car near Point A and drive to Point A
+            const startLat = pointA.lat + 0.0042;
+            const startLng = pointA.lng - 0.0048;
+            const carIcon = L.divIcon({
+                html: `<div style="width:32px;height:18px;background:#FCE000;border:2.5px solid #21201F;border-radius:6px;box-shadow:0 3px 8px rgba(0,0,0,0.35);display:flex;align-items:center;justify-content:center;"><div style="width:12px;height:10px;background:#21201F;border-radius:2px;"></div></div>`,
+                className: '',
+                iconSize: [32, 18],
+                iconAnchor: [16, 9]
+            });
+            activeCarMarker = L.marker([startLat, startLng], { icon: carIcon }).addTo(map);
+
+            let step = 0;
+            const steps = 40;
+            clearInterval(rideSimTimer);
+            rideSimTimer = setInterval(() => {
+                step++;
+                const ratio = step / steps;
+                const curLat = startLat + (pointA.lat - startLat) * ratio;
+                const curLng = startLng + (pointA.lng - startLng) * ratio;
+                activeCarMarker.setLatLng([curLat, curLng]);
+                document.getElementById('rideEtaNumber').textContent = Math.max(1, Math.ceil((1 - ratio) * 3));
+
+                if (step >= steps) {
+                    clearInterval(rideSimTimer);
+                    showToast(currentLang === 'ru' ? '🚖 Водитель на месте! Приятной поездки!' : '🚖 Haydovchi yetib keldi! Oq yo‘l!');
+                    setTimeout(beginTripToDestination, 1000);
+                }
+            }, 70);
+        }
+
+        function beginTripToDestination() {
+            if (ridePhase !== 'arriving') return;
+            ridePhase = 'in_trip';
+            const t = I18N[currentLang];
+
+            document.getElementById('rideBadge').textContent = t.inTripBadge;
+            document.getElementById('rideBadge').className = 'inline-block bg-emerald-500 text-white text-[10px] font-black uppercase px-2.5 py-0.5 rounded-md mb-1';
+            document.getElementById('rideHeading').textContent = t.inTripHeading;
+            document.getElementById('rideSubheading').textContent = t.inTripSub;
+
+            if (routeCoords.length > 1) {
+                map.fitBounds(L.latLngBounds(routeCoords), { padding: [80, 80] });
+            }
+
+            // Build dense waypoints along real routeCoords
+            const pathPts = [];
+            for (let i = 1; i < routeCoords.length; i++) {
+                const [lat1, lng1] = routeCoords[i - 1];
+                const [lat2, lng2] = routeCoords[i];
+                const segs = 14;
+                for (let s = 0; s < segs; s++) {
+                    const k = s / segs;
+                    pathPts.push([lat1 + (lat2 - lat1) * k, lng1 + (lng2 - lng1) * k]);
+                }
+            }
+            pathPts.push([pointB.lat, pointB.lng]);
+
+            let idx = 0;
+            clearInterval(rideSimTimer);
+            rideSimTimer = setInterval(() => {
+                if (idx < pathPts.length && activeCarMarker) {
+                    activeCarMarker.setLatLng(pathPts[idx]);
+                }
+                const pct = 50 + Math.round((idx / pathPts.length) * 50);
+                document.getElementById('rideProgressFill').style.width = `${pct}%`;
+                document.getElementById('rideEtaNumber').textContent = Math.max(1, Math.ceil((1 - idx / pathPts.length) * durationMin));
+
+                idx++;
+                if (idx >= pathPts.length) {
+                    clearInterval(rideSimTimer);
+                    completeRideAndShowReceipt();
+                }
+            }, 85);
+        }
+
+        function completeRideAndShowReceipt() {
+            ridePhase = 'idle';
+            if (activeCarMarker) { map.removeLayer(activeCarMarker); activeCarMarker = null; }
+
+            const tfObj = TARIFFS.find(x => x.id === selectedTariffId);
+            const t = I18N[currentLang];
+            document.getElementById('recTariffVal').textContent = currentLang === 'ru' ? tfObj.ru : tfObj.uz;
+            document.getElementById('recPayVal').textContent = payWithCard ? t.payCard : t.payCash;
+            document.getElementById('recTotalVal').textContent = formatFare(currentFare);
+            rateRide(5);
+
+            openModal('receiptModal');
+        }
+
+        function cancelOrderLifecycle() {
+            clearTimeout(rideSimTimer);
+            clearInterval(rideSimTimer);
+            ridePhase = 'idle';
+            if (radarMarker) { map.removeLayer(radarMarker); radarMarker = null; }
+            if (activeCarMarker) { map.removeLayer(activeCarMarker); activeCarMarker = null; }
+
+            document.getElementById('centerCrosshair').classList.remove('hidden');
+            document.getElementById('activeRideView').classList.add('hidden');
+            document.getElementById('orderFormView').classList.remove('hidden');
+            document.getElementById('rideBadge').className = 'inline-block bg-[#FCE000] text-[#21201F] text-[10px] font-black uppercase px-2.5 py-0.5 rounded-md mb-1';
+            showToast(currentLang === 'ru' ? 'Заказ отменён' : 'Buyurtma bekor qilindi');
+        }
+
+        function resetAfterReceipt() {
+            closeModal('receiptModal');
+            cancelOrderLifecycle();
+        }
+
+        function rateRide(stars) {
+            document.querySelectorAll('.rate-star').forEach((s, i) => {
+                s.className = `rate-star ${i < stars ? 'text-amber-400' : 'text-gray-300'}`;
+            });
+        }
+
+        /* =========================================================================
+           7. LIVE AMBIENT TAXI CARS ON G'IJDUVON STREETS
+        ========================================================================= */
+        function startAmbientTaxis() {
+            const fleet = [
+                { lat: 40.1008, lng: 64.6820, dLat: 0.00004, dLng: 0.00008 },
+                { lat: 40.0975, lng: 64.6860, dLat: 0.00006, dLng: -0.00005 },
+                { lat: 40.1050, lng: 64.6785, dLat: -0.00005, dLng: 0.00007 },
+                { lat: 40.1022, lng: 64.6890, dLat: -0.00004, dLng: -0.00006 }
+            ];
+
+            const markers = fleet.map(car => {
+                const icon = L.divIcon({
+                    html: `<div style="width:22px;height:12px;background:#FCE000;border:1.8px solid #21201F;border-radius:4px;box-shadow:0 2px 5px rgba(0,0,0,0.25);"></div>`,
+                    className: '',
+                    iconSize: [22, 12],
+                    iconAnchor: [11, 6]
+                });
+                return L.marker([car.lat, car.lng], { icon, interactive: false }).addTo(map);
+            });
+
+            setInterval(() => {
+                fleet.forEach((car, i) => {
+                    car.lat += car.dLat;
+                    car.lng += car.dLng;
+                    if (Math.abs(car.lat - GIJDUVON_CENTER[0]) > 0.012) car.dLat *= -1;
+                    if (Math.abs(car.lng - GIJDUVON_CENTER[1]) > 0.015) car.dLng *= -1;
+                    markers[i].setLatLng([car.lat, car.lng]);
+                });
+            }, 600);
+        }
+
+        /* =========================================================================
+           8. LANGUAGE SWITCHER (RU / UZ) & MODALS
+        ========================================================================= */
+        function setLang(lang) {
+            currentLang = lang;
+            const t = I18N[lang];
+
+            document.getElementById('langBtnRu').className = lang === 'ru'
+                ? 'px-2.5 py-1.5 rounded-xl text-xs font-extrabold bg-[#21201F] text-white transition'
+                : 'px-2.5 py-1.5 rounded-xl text-xs font-extrabold text-gray-600 hover:text-black transition';
+            document.getElementById('langBtnUz').className = lang === 'uz'
+                ? 'px-2.5 py-1.5 rounded-xl text-xs font-extrabold bg-[#21201F] text-white transition'
+                : 'px-2.5 py-1.5 rounded-xl text-xs font-extrabold text-gray-600 hover:text-black transition';
+
+            document.querySelectorAll('[data-i18n]').forEach(el => {
+                const key = el.getAttribute('data-i18n');
+                if (t[key]) el.textContent = t[key];
+            });
+
+            document.querySelectorAll('.poi-lbl').forEach(el => {
+                const poi = GIJDUVON_POIS.find(p => p.id === el.getAttribute('data-id'));
+                if (poi) el.textContent = lang === 'ru' ? poi.shortRu : poi.shortUz;
+            });
+
+            document.getElementById('payMethodText').textContent = payWithCard ? t.payCard : t.payCash;
+            document.getElementById('driverNoteInput').placeholder = lang === 'ru' ? 'Комментарий водителю...' : 'Haydovchiga izoh...';
+
+            syncAddressInputs();
+            renderQuickChips();
+            updateRouteStatsUI();
+            renderTariffsRow();
+            setMapSelectionTarget(activeMapTarget);
+        }
+
+        function renderTariffsModalList() {
+            const box = document.getElementById('tariffsModalList');
+            if (!box) return;
+            box.innerHTML = TARIFFS.map(tf => `
+                <div class="bg-[#F5F4F2] p-3 rounded-2xl flex items-center justify-between">
+                    <div class="flex items-center gap-3">
+                        ${tf.svg}
+                        <div>
+                            <div class="font-extrabold text-sm">${currentLang === 'ru' ? tf.ru : tf.uz}</div>
+                            <div class="text-[11px] text-gray-500">${currentLang === 'ru' ? tf.carsRu : tf.carsUz}</div>
+                        </div>
+                    </div>
+                    <div class="font-black text-xs bg-[#FCE000] px-2.5 py-1 rounded-lg">
+                        ${currentLang === 'ru' ? 'от' : 'dan'} ${formatFare(tf.base)}
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function recenterGijduvon() {
+            map.setView(GIJDUVON_CENTER, 15, { animate: true });
+        }
+
+        function openModal(id) {
+            const el = document.getElementById(id);
+            el.classList.remove('hidden');
+            el.classList.add('flex');
+        }
+
+        function closeModal(id) {
+            const el = document.getElementById(id);
+            el.classList.add('hidden');
+            el.classList.remove('flex');
+        }
+
+        function submitLogin() {
+            const val = document.getElementById('phoneInput').value.trim();
+            if (val) {
+                document.getElementById('headerUserLabel').textContent = val.slice(-9);
+                showToast(currentLang === 'ru' ? '✓ Вы успешно вошли' : '✓ Tizimga kirdingiz');
+            }
+            closeModal('loginModal');
+        }
+
+        function showToast(msg) {
+            const el = document.getElementById('toastMsg');
+            el.textContent = msg;
+            el.classList.remove('hidden');
+            clearTimeout(el._t);
+            el._t = setTimeout(() => el.classList.add('hidden'), 2500);
+        }
+
+        window.onload = function () {
+            initRealGijduvonMap();
+            syncAddressInputs();
+            renderQuickChips();
+            setMapSelectionTarget('A');
+            renderTariffsRow();
+        };
+    </script>
+</body>
+</html>
